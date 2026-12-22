@@ -1,9 +1,12 @@
 pipeline {
     agent any
     stages {
-        stage('Build') {
+        stage('Checkout Source') {
             steps {
-                echo 'Building...'
+                dir('microservices-demo') {
+                    git url: 'https://github.com/MAHossain1/microservices-demo.git',
+                        branch: 'main'
+                }
             }
         }
     }               
