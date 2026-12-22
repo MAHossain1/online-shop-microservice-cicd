@@ -9,5 +9,16 @@ pipeline {
                 }
             }
         }
+
+        stage('Build Frontend Image') {
+            steps {
+                sh """
+                    docker build \
+                        -f ${WORKSPACE}/microservices-demo/src/frontend/Dockerfile \
+                        -t arman04/frontend:${BUILD_NUMBER} \
+                        ${WORKSPACE}/microservices-demo/src/frontend
+                """
+            }
+        }                                                   
     }               
 }
