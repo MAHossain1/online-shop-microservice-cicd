@@ -358,7 +358,7 @@ spec:
             - name: CURRENCY_SERVICE_ADDR
               value: 'currencyservice:7000'
             - name: RECOMMENDATION_SERVICE_ADDR
-              value: 'recommendationservice:5000'
+              value: 'recommendationservice:8080'
             - name: AD_SERVICE_ADDR
               value: 'adservice:9555'
 ---
@@ -409,7 +409,7 @@ spec:
             - name: CURRENCY_SERVICE_ADDR
               value: 'currencyservice:7000'
             - name: RECOMMENDATION_SERVICE_ADDR
-              value: 'recommendationservice:5000'
+              value: 'recommendationservice:8080'
             - name: AD_SERVICE_ADDR
               value: 'adservice:9555'
             - name: CHECKOUT_SERVICE_ADDR
