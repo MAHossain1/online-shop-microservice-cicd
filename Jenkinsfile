@@ -60,6 +60,7 @@ pipeline {
                         rm -rf gitops-tmp
                         git clone https://\${GIT_USER}:\${GIT_PASS}@github.com/MAHossain1/online-shop-microservice-cicd.git gitops-tmp
                         cd gitops-tmp
+                        git pull --rebase origin main
                         sed -i 's|image: arman04/frontend:.*|image: arman04/frontend:${BUILD_NUMBER}|' dev/config.yaml
                         git add dev/config.yaml
                         git config user.name "Jenkins"
