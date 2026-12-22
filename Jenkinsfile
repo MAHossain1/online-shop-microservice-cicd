@@ -51,18 +51,24 @@ pipeline {
         }
         stage('Update GitOps Repo') {
             steps {
-                sh """
-                    rm -rf gitops-tmp
-                    git clone https://github.com/MAHossain1/online-shop-microservice-cicd.git gitops-tmp
-                    cd gitops-tmp
-                    sed -i 's|image: gcr.io/google-samples/microservices-demo/frontend:.*|image: arman04/frontend:${BUILD_NUMBER}|' dev/config.yaml
-                    git add dev/config.yaml
-                    git config user.name "Jenkins"
-                    git config user.email "jenkins@local"
-                    git commit -m "chore: update frontend to ${BUILD_NUMBER}"
-                    git push
-                """
+                withCredentials([usernamePassword(
+                    credentialsId: 'github-credential',
+                    usernameVariable: 'GIT_USER',
+                    passwordVariable: 'GIT_PASS'
+                )]) {
+                    sh """
+                        rm -rf gitops-tmp
+                        git clone https://\${GIT_USER}:\${GIT_PASS}@github.com/MAHossain1/online-shop-microservice-cicd.git gitops-tmp
+                        cd gitops-tmp
+                        sed -i 's|image: gcr.io/google-samples/microservices-demo/frontend:.*|image: arman04/frontend:${BUILD_NUMBER}|' dev/config.yaml
+                        git add dev/config.yaml
+                        git config user.name "Jenkins"
+                        git config user.email "jenkins@local"
+                        git commit -m "chore: update frontend to ${BUILD_NUMBER}"
+                        git push origin main
+                    """
+                }
             }
-        }                                                   
+        }                                             
     }               
 }
