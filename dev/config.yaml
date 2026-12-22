@@ -390,7 +390,7 @@ spec:
     spec:
       containers:
         - name: service
-          image: gcr.io/google-samples/microservices-demo/frontend:v0.9.0
+          image: arman04/frontend:9
           ports:
             - containerPort: 8080
           env:
