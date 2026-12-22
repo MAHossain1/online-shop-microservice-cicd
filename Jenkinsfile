@@ -48,6 +48,19 @@ pipeline {
                     """
                 }
             }
+        }
+        stage('Update GitOps Repo') {
+            steps {
+                sh """
+                    git clone https://github.com/MAHossain1/online-shop-microservice-cicd.git gitops-tmp
+                    cd gitops-tmp
+                    sed -i 's|image: .*frontend:.*|image: arman04/frontend:${BUILD_NUMBER}|' frontend-deployment.yaml
+                    git config user.name "Jenkins"
+                    git config user.email "jenkins@local"
+                    git commit -am "chore: update frontend to ${BUILD_NUMBER}"
+                    git push
+                """
+            }
         }                                                   
     }               
 }
