@@ -19,6 +19,35 @@ pipeline {
                         ${WORKSPACE}/microservices-demo/src/frontend
                 """
             }
+        }
+
+        stage('Push Images to Registry') {
+            steps {
+                script {
+                    withCredentials([
+                        usernamePassword(
+                            credentialsId: 'docker-hub-repo',
+                            usernameVariable: 'DOCKER_USER',
+                            passwordVariable: 'DOCKER_PASS'
+                        )
+                    ]) {
+                        sh """
+                            echo \$DOCKER_PASS | docker login -u \$DOCKER_USER --password-stdin
+                            
+                            # Push backend
+                            docker push arman04/frontend:${BUILD_NUMBER}
+                        """
+                    }
+                }
+            }
+            post {
+                success {
+                    echo """
+                    ✅ Images pushed successfully!
+                    📦 Frontend: arman04/frontend:${BUILD_NUMBER}
+                    """
+                }
+            }
         }                                                   
     }               
 }
