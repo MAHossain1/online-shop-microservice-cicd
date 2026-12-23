@@ -83,9 +83,20 @@ data "aws_security_group" "nodegroup" {
   depends_on = [aws_eks_node_group.general]
 }
 
-# Allow LoadBalancer / VPC internal traffic to access NodePort range
+data "aws_security_group" "nodegroup" {
+  filter {
+    name   = "tag:aws:eks:cluster-name"
+    values = [aws_eks_cluster.eks.name]
+  }
+  filter {
+    name   = "tag:aws:eks:nodegroup-name"
+    values = [aws_eks_node_group.general.node_group_name]
+  }
+  depends_on = [aws_eks_node_group.general]
+}
+
 resource "aws_vpc_security_group_ingress_rule" "nodeport" {
-  security_group_id = aws_eks_node_group.general.node_security_group_id
+  security_group_id = data.aws_security_group.nodegroup.id
   cidr_ipv4         = "10.0.0.0/16"
   from_port         = 30000
   to_port           = 32767
