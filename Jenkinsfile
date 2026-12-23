@@ -25,68 +25,46 @@ pipeline {
             }
         }
 
-        // stage('Build Frontend Image') {
-        //     steps {
-        //         sh """
-        //             docker build \
-        //                 -f ${WORKSPACE}/microservices-demo/src/frontend/Dockerfile \
-        //                 -t arman04/frontend:${BUILD_NUMBER} \
-        //                 ${WORKSPACE}/microservices-demo/src/frontend
-        //         """
-        //     }
-        // }
+        stage('Build Frontend Image') {
+            steps {
+                sh """
+                    docker build \
+                        -f ${WORKSPACE}/microservices-demo/src/frontend/Dockerfile \
+                        -t arman04/frontend:${BUILD_NUMBER} \
+                        ${WORKSPACE}/microservices-demo/src/frontend
+                """
+            }
+        }
 
-        // stage('Push Images to Registry') {
-        //     steps {
-        //         script {
-        //             withCredentials([
-        //                 usernamePassword(
-        //                     credentialsId: 'docker-hub-repo',
-        //                     usernameVariable: 'DOCKER_USER',
-        //                     passwordVariable: 'DOCKER_PASS'
-        //                 )
-        //             ]) {
-        //                 sh """
-        //                     echo \$DOCKER_PASS | docker login -u \$DOCKER_USER --password-stdin
+        stage('Push Images to Registry') {
+            steps {
+                script {
+                    withCredentials([
+                        usernamePassword(
+                            credentialsId: 'docker-hub-repo',
+                            usernameVariable: 'DOCKER_USER',
+                            passwordVariable: 'DOCKER_PASS'
+                        )
+                    ]) {
+                        sh """
+                            echo \$DOCKER_PASS | docker login -u \$DOCKER_USER --password-stdin
                             
-        //                     # Push backend
-        //                     docker push arman04/frontend:${BUILD_NUMBER}
-        //                 """
-        //             }
-        //         }
-        //     }
-        //     post {
-        //         success {
-        //             echo """
-        //             ✅ Images pushed successfully!
-        //             📦 Frontend: arman04/frontend:${BUILD_NUMBER}
-        //             """
-        //         }
-        //     }
-        // }
-        // stage('Update GitOps Repo') {
-        //     steps {
-        //         withCredentials([usernamePassword(
-        //             credentialsId: 'github-credential',
-        //             usernameVariable: 'GIT_USER',
-        //             passwordVariable: 'GIT_PASS'
-        //         )]) {
-        //             sh """
-        //                 rm -rf gitops-tmp
-        //                 git clone https://\${GIT_USER}:\${GIT_PASS}@github.com/MAHossain1/online-shop-microservice-cicd.git gitops-tmp
-        //                 cd gitops-tmp
-        //                 git pull --rebase origin main
-        //                 sed -i 's|image: arman04/frontend:.*|image: arman04/frontend:${BUILD_NUMBER}|' dev/config.yaml
-        //                 git add dev/config.yaml
-        //                 git config user.name "Jenkins"
-        //                 git config user.email "jenkins@local"
-        //                 git commit -m "chore: update frontend to ${BUILD_NUMBER}"
-        //                 git push origin main
-        //             """
-        //         }
-        //     }
-        // }  
-
+                            # Push backend
+                            docker push arman04/frontend:${BUILD_NUMBER}
+                        """
+                    }
+                }
+            }
+            post {
+                success {
+                    echo """
+                    ✅ Images pushed successfully!
+                    📦 Frontend: arman04/frontend:${BUILD_NUMBER}
+                    """
+                }
+            }
+        }
+        
         stage('Provision EKS Cluster') {
             when {
                 expression { params.DEPLOY_ACTION == 'deploy' }
@@ -106,6 +84,30 @@ pipeline {
                 }
             }
         }
+
+        stage('Update GitOps Repo') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'github-credential',
+                    usernameVariable: 'GIT_USER',
+                    passwordVariable: 'GIT_PASS'
+                )]) {
+                    sh """
+                        rm -rf gitops-tmp
+                        git clone https://\${GIT_USER}:\${GIT_PASS}@github.com/MAHossain1/online-shop-microservice-cicd.git gitops-tmp
+                        cd gitops-tmp
+                        git pull --rebase origin main
+                        sed -i 's|image: arman04/frontend:.*|image: arman04/frontend:${BUILD_NUMBER}|' dev/config.yaml
+                        git add dev/config.yaml
+                        git config user.name "Jenkins"
+                        git config user.email "jenkins@local"
+                        git commit -m "chore: update frontend to ${BUILD_NUMBER}"
+                        git push origin main
+                    """
+                }
+            }
+        }  
+
 
         stage('Destroy Infrastructure') {
             when {
