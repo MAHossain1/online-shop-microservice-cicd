@@ -31,6 +31,48 @@ resource "aws_iam_role_policy_attachment" "amazon_ec2_container_registry_read_on
   policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
 }
 
+# Custom node security group: allows LoadBalancer / VPC internal traffic to access NodePorts
+resource "aws_security_group" "node_lb" {
+  name        = "${local.env}-${local.eks_name}-node-lb-sg"
+  description = "Allow LoadBalancer to reach NodePorts"
+  vpc_id      = aws_vpc.main.id
+
+  ingress {
+    from_port   = 30000
+    to_port     = 32767
+    protocol    = "tcp"
+    cidr_blocks = ["10.0.0.0/16"]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name = "${local.env}-${local.eks_name}-node-lb-sg"
+  }
+}
+
+# Launch template: attach custom security group + EKS cluster primary security group
+resource "aws_launch_template" "node" {
+  name_prefix = "${local.env}-${local.eks_name}-node-"
+
+  vpc_security_group_ids = [
+    aws_security_group.node_lb.id,
+    aws_eks_cluster.eks.vpc_config[0].cluster_security_group_id
+  ]
+
+  tag_specifications {
+    resource_type = "instance"
+    tags = {
+      Name = "${local.env}-${local.eks_name}-node"
+    }
+  }
+}
+
 resource "aws_eks_node_group" "general" {
   cluster_name    = aws_eks_cluster.eks.name
   version         = local.eks_version
@@ -58,6 +100,11 @@ resource "aws_eks_node_group" "general" {
     role = "general"
   }
 
+  launch_template {
+    id      = aws_launch_template.node.id
+    version = aws_launch_template.node.latest_version
+  }
+
   depends_on = [
     aws_iam_role_policy_attachment.amazon_eks_worker_node_policy,
     aws_iam_role_policy_attachment.amazon_eks_cni_policy,
@@ -67,26 +114,4 @@ resource "aws_eks_node_group" "general" {
   lifecycle {
     ignore_changes = [scaling_config[0].desired_size]
   }
-}
-
-# Look up the node security group automatically created by EKS using official EKS tags
-data "aws_security_group" "nodegroup" {
-  filter {
-    name   = "tag:aws:eks:cluster-name"
-    values = [aws_eks_cluster.eks.name]
-  }
-  filter {
-    name   = "tag:aws:eks:nodegroup-name"
-    values = [aws_eks_node_group.general.node_group_name]
-  }
-  depends_on = [aws_eks_node_group.general]
-}
-
-# Allow LoadBalancer / VPC internal traffic to reach NodePorts
-resource "aws_vpc_security_group_ingress_rule" "nodeport" {
-  security_group_id = data.aws_security_group.nodegroup.id
-  cidr_ipv4         = "10.0.0.0/16"
-  from_port         = 30000
-  to_port           = 32767
-  ip_protocol       = "tcp"
 }
