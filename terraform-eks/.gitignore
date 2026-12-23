@@ -1,0 +1,13 @@
+.terraform/*
+
+#tf state files
+*.tfstate
+*.tfstate.*
+
+
+# tf variables files, may contain sensitive data
+*.tfvars
+
+
+kubeconfig_my-eks
+s3-create.txt
