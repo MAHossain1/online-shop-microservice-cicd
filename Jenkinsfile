@@ -26,6 +26,9 @@ pipeline {
         }
 
         stage('Build Frontend Image') {
+            when {
+                expression { params.DEPLOY_ACTION == 'deploy' }
+            }
             steps {
                 sh """
                     docker build \
@@ -37,6 +40,9 @@ pipeline {
         }
 
         stage('Push Images to Registry') {
+            when {
+                expression { params.DEPLOY_ACTION == 'deploy' }
+            }
             steps {
                 script {
                     withCredentials([
