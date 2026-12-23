@@ -390,7 +390,7 @@ spec:
     spec:
       containers:
         - name: service
-          image: arman04/frontend:19
+          image: arman04/frontend:20
           ports:
             - containerPort: 8080
           env:
