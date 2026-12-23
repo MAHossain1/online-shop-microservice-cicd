@@ -69,3 +69,25 @@ resource "aws_eks_node_group" "general" {
   }
 
 }
+
+# Look up the node security group automatically created by EKS
+data "aws_security_group" "nodegroup" {
+  filter {
+    name   = "group-name"
+    values = ["eks-cluster-${local.env}-${local.eks_name}-nodegroup-sg"]
+  }
+  filter {
+    name   = "vpc-id"
+    values = [aws_vpc.main.id]
+  }
+  depends_on = [aws_eks_node_group.general]
+}
+
+# Allow LoadBalancer / VPC internal traffic to access NodePort range
+resource "aws_vpc_security_group_ingress_rule" "nodeport" {
+  security_group_id = data.aws_security_group.nodegroup.id
+  cidr_ipv4         = "10.0.0.0/16"
+  from_port         = 30000
+  to_port           = 32767
+  ip_protocol       = "tcp"
+}
