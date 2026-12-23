@@ -85,7 +85,7 @@ data "aws_security_group" "nodegroup" {
 
 # Allow LoadBalancer / VPC internal traffic to access NodePort range
 resource "aws_vpc_security_group_ingress_rule" "nodeport" {
-  security_group_id = data.aws_security_group.nodegroup.id
+  security_group_id = aws_eks_node_group.general.node_security_group_id
   cidr_ipv4         = "10.0.0.0/16"
   from_port         = 30000
   to_port           = 32767
