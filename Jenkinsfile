@@ -92,6 +92,9 @@ pipeline {
         }
 
         stage('Update GitOps Repo') {
+            when {
+                expression { params.DEPLOY_ACTION == 'deploy' }
+            }
             steps {
                 withCredentials([usernamePassword(
                     credentialsId: 'github-credential',
@@ -112,6 +115,56 @@ pipeline {
                     """
                 }
             }
+        }
+
+        stage('Pre-Destroy Cleanup') {
+            when {
+                expression { params.DEPLOY_ACTION == 'destroy' }
+            }
+            environment {
+                AWS_ACCESS_KEY_ID     = credentials('jenkins_aws_access_key_id')
+                AWS_SECRET_ACCESS_KEY = credentials('jenkins_aws_secret_access_key')
+                AWS_DEFAULT_REGION    = 'us-west-2'
+            }
+            steps {
+                dir('terraform-eks') {
+                    sh '''
+                        # 1. Get VPC ID from Terraform state (if still exists)
+                        VPC_ID=$(terraform output -raw vpc_id 2>/dev/null || true)
+                        
+                        if [ -n "$VPC_ID" ]; then
+                            echo "Cleaning up residual resources in VPC: $VPC_ID"
+                            
+                            # 2. Delete residual ENIs (detached state, left by VPC CNI)
+                            ENI_IDS=$(aws ec2 describe-network-interfaces \
+                                --filters "Name=vpc-id,Values=$VPC_ID" "Name=status,Values=available" \
+                                --query 'NetworkInterfaces[].NetworkInterfaceId' --output text 2>/dev/null || true)
+                            for eni in $ENI_IDS; do
+                                echo "Deleting ENI: $eni"
+                                aws ec2 delete-network-interface --network-interface-id $eni || true
+                            done
+                            
+                            # 3. Delete EKS cluster security group (eks-cluster-sg-*)
+                            SG_IDS=$(aws ec2 describe-security-groups \
+                                --filters "Name=vpc-id,Values=$VPC_ID" "Name=group-name,Values=eks-cluster-sg-*" \
+                                --query 'SecurityGroups[].GroupId' --output text 2>/dev/null || true)
+                            for sg in $SG_IDS; do
+                                echo "Deleting security group: $sg"
+                                aws ec2 delete-security-group --group-id $sg || true
+                            done
+                            
+                            # 4. Delete k8s-elb-* security groups (left by Load Balancer Controller)
+                            ELB_SG_IDS=$(aws ec2 describe-security-groups \
+                                --filters "Name=vpc-id,Values=$VPC_ID" "Name=group-name,Values=k8s-elb-*" \
+                                --query 'SecurityGroups[].GroupId' --output text 2>/dev/null || true)
+                            for sg in $ELB_SG_IDS; do
+                                echo "Deleting ELB security group: $sg"
+                                aws ec2 delete-security-group --group-id $sg || true
+                            done
+                        fi
+                    '''
+                }
+            }
         }  
 
 
@@ -122,15 +175,33 @@ pipeline {
             environment {
                 AWS_ACCESS_KEY_ID     = credentials('jenkins_aws_access_key_id')
                 AWS_SECRET_ACCESS_KEY = credentials('jenkins_aws_secret_access_key')
+                AWS_DEFAULT_REGION    = 'us-west-2'
             }
             steps {
                 dir('terraform-eks') {
                     sh '''
                         terraform init
-                        terraform destroy -auto-approve
+                        
+                        # Try destroy with lock timeout
+                        terraform destroy -auto-approve -lock-timeout=5m || {
+                            echo "Destroy failed, attempting to clear stale lock..."
+                            
+                            # Extract lock ID from error output (if any)
+                            # Or directly delete S3 lock file
+                            aws s3 rm "s3://microservice-tfstate-537124952502/eks/online-boutique/terraform.tfstate.tflock" || true
+                            
+                            echo "Retrying destroy..."
+                            terraform destroy -auto-approve -lock-timeout=5m
+                        }
                     '''
                 }
             }
-        }                                           
+            post {
+                failure {
+                    echo "Pipeline failed. If this was a destroy operation, a stale state lock may remain."
+                    echo "Run manually: aws s3 rm s3://microservice-tfstate-537124952502/eks/online-boutique/terraform.tfstate.tflock"
+                }
+            }
+        }                                          
     }               
 }
