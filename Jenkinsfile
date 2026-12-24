@@ -107,19 +107,19 @@ pipeline {
                         git clone https://${GIT_USER}:${GIT_PASS}@github.com/MAHossain1/online-shop-microservice-cicd.git gitops-tmp
                         cd gitops-tmp
                         
-                        # Retry loop for push race
                         for i in 1 2 3 4 5; do
                             git pull --rebase origin main && break
                             sleep 2
                         done
                         
-                        sed -i 's|image: arman04/frontend:.*|image: arman04/frontend:${BUILD_NUMBER}|' dev/config.yaml
+                        sed -i "s|image: arman04/frontend:.*|image: arman04/frontend:${BUILD_NUMBER}|" dev/config.yaml
+                        grep "frontend" dev/config.yaml
+                        
                         git add dev/config.yaml
                         git config user.name "Jenkins"
                         git config user.email "jenkins@local"
                         git commit -m "chore: update frontend to ${BUILD_NUMBER}" || echo "No changes to commit"
                         
-                        # Retry push on non-fast-forward
                         for i in 1 2 3 4 5; do
                             if git push origin main; then
                                 break
