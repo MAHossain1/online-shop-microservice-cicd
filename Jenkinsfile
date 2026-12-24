@@ -1,5 +1,10 @@
 pipeline {
-    agent any
+    agent {
+        docker {
+            image 'oluwaseuna/aws-k8s-terraform:latest' 
+            args '-u root'
+        }
+    }
 
     parameters {
         choice(
