@@ -1,10 +1,5 @@
 pipeline {
-    agent {
-        docker {
-            image 'oluwaseuna/aws-k8s-terraform:latest' 
-            args '-u root'
-        }
-    }
+    agent any
 
     parameters {
         choice(
@@ -107,22 +102,27 @@ pipeline {
             }
             steps {
                 sh '''
-                    # Update kubeconfig to point to the new EKS cluster
+                    # Install AWS CLI to /tmp (avoid workspace permission issues)
+                    curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "/tmp/awscliv2.zip"
+                    unzip -q /tmp/awscliv2.zip -d /tmp
+                    /tmp/aws/install --update -i /tmp/aws-cli -b /tmp
+                    export PATH="/tmp:$PATH"
+                    
+                    # Install kubectl to /tmp
+                    curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+                    chmod +x kubectl
+                    mv kubectl /tmp/
+                    export PATH="/tmp:$PATH"
+                    
                     aws eks update-kubeconfig --name staging-my-eks-cluster --region us-west-2
                     
-                    # Install Argo CD (idempotent: kubectl apply is safe to re-run)
                     kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
                     kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
-                    
-                    # Wait for Argo CD server to be ready
                     kubectl wait --for=condition=available deployment/argocd-server -n argocd --timeout=300s
-                    
-                    # Apply the Application manifest from the GitOps repo
-                    kubectl apply -f application.yaml
+                    kubectl apply -f https://raw.githubusercontent.com/MAHossain1/online-shop-microservice-cicd/main/application.yaml
                 '''
             }
         }
-
         stage('Update GitOps Repo') {
             when {
                 expression { params.DEPLOY_ACTION == 'deploy' }
