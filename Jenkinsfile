@@ -91,6 +91,33 @@ pipeline {
             }
         }
 
+        stage('Setup Argo CD') {
+            when {
+                expression { params.DEPLOY_ACTION == 'deploy' }
+            }
+            environment {
+                AWS_ACCESS_KEY_ID     = credentials('jenkins_aws_access_key_id')
+                AWS_SECRET_ACCESS_KEY = credentials('jenkins_aws_secret_access_key')
+                AWS_DEFAULT_REGION    = 'us-west-2'
+            }
+            steps {
+                sh '''
+                    # Update kubeconfig to point to the new EKS cluster
+                    aws eks update-kubeconfig --name staging-my-eks-cluster --region us-west-2
+                    
+                    # Install Argo CD (idempotent: kubectl apply is safe to re-run)
+                    kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
+                    kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+                    
+                    # Wait for Argo CD server to be ready
+                    kubectl wait --for=condition=available deployment/argocd-server -n argocd --timeout=300s
+                    
+                    # Apply the Application manifest from the GitOps repo
+                    kubectl apply -f application.yaml
+                '''
+            }
+        }
+
         stage('Update GitOps Repo') {
             when {
                 expression { params.DEPLOY_ACTION == 'deploy' }
@@ -101,18 +128,33 @@ pipeline {
                     usernameVariable: 'GIT_USER',
                     passwordVariable: 'GIT_PASS'
                 )]) {
-                    sh """
+                    sh '''
                         rm -rf gitops-tmp
-                        git clone https://\${GIT_USER}:\${GIT_PASS}@github.com/MAHossain1/online-shop-microservice-cicd.git gitops-tmp
+                        git clone https://${GIT_USER}:${GIT_PASS}@github.com/MAHossain1/online-shop-microservice-cicd.git gitops-tmp
                         cd gitops-tmp
-                        git pull --rebase origin main
+                        
+                        # Retry loop for push race
+                        for i in 1 2 3 4 5; do
+                            git pull --rebase origin main && break
+                            sleep 2
+                        done
+                        
                         sed -i 's|image: arman04/frontend:.*|image: arman04/frontend:${BUILD_NUMBER}|' dev/config.yaml
                         git add dev/config.yaml
                         git config user.name "Jenkins"
                         git config user.email "jenkins@local"
-                        git commit -m "chore: update frontend to ${BUILD_NUMBER}"
-                        git push origin main
-                    """
+                        git commit -m "chore: update frontend to ${BUILD_NUMBER}" || echo "No changes to commit"
+                        
+                        # Retry push on non-fast-forward
+                        for i in 1 2 3 4 5; do
+                            if git push origin main; then
+                                break
+                            fi
+                            echo "Push failed, retrying after rebase..."
+                            git pull --rebase origin main
+                            sleep 2
+                        done
+                    '''
                 }
             }
         }
@@ -127,45 +169,61 @@ pipeline {
                 AWS_DEFAULT_REGION    = 'us-west-2'
             }
             steps {
-                dir('terraform-eks') {
-                    sh '''
-                        # 1. Get VPC ID from Terraform state (if still exists)
-                        VPC_ID=$(terraform output -raw vpc_id 2>/dev/null || true)
+                sh '''
+                    # 1. Get VPC ID from Terraform state (if still exists)
+                    cd terraform-eks
+                    VPC_ID=$(terraform output -raw vpc_id 2>/dev/null || true)
+                    cd ..
+                    
+                    if [ -n "$VPC_ID" ]; then
+                        echo "Cleaning up orphaned resources in VPC: $VPC_ID"
                         
-                        if [ -n "$VPC_ID" ]; then
-                            echo "Cleaning up residual resources in VPC: $VPC_ID"
-                            
-                            # 2. Delete residual ENIs (detached state, left by VPC CNI)
-                            ENI_IDS=$(aws ec2 describe-network-interfaces \
-                                --filters "Name=vpc-id,Values=$VPC_ID" "Name=status,Values=available" \
-                                --query 'NetworkInterfaces[].NetworkInterfaceId' --output text 2>/dev/null || true)
-                            for eni in $ENI_IDS; do
-                                echo "Deleting ENI: $eni"
-                                aws ec2 delete-network-interface --network-interface-id $eni || true
-                            done
-                            
-                            # 3. Delete EKS cluster security group (eks-cluster-sg-*)
-                            SG_IDS=$(aws ec2 describe-security-groups \
-                                --filters "Name=vpc-id,Values=$VPC_ID" "Name=group-name,Values=eks-cluster-sg-*" \
-                                --query 'SecurityGroups[].GroupId' --output text 2>/dev/null || true)
-                            for sg in $SG_IDS; do
-                                echo "Deleting security group: $sg"
-                                aws ec2 delete-security-group --group-id $sg || true
-                            done
-                            
-                            # 4. Delete k8s-elb-* security groups (left by Load Balancer Controller)
-                            ELB_SG_IDS=$(aws ec2 describe-security-groups \
-                                --filters "Name=vpc-id,Values=$VPC_ID" "Name=group-name,Values=k8s-elb-*" \
-                                --query 'SecurityGroups[].GroupId' --output text 2>/dev/null || true)
-                            for sg in $ELB_SG_IDS; do
-                                echo "Deleting ELB security group: $sg"
-                                aws ec2 delete-security-group --group-id $sg || true
-                            done
-                        fi
-                    '''
-                }
+                        # 2. Delete all LoadBalancer type Services (let cloud controller clean up ELB and SG)
+                        kubectl delete svc --all-namespaces \
+                            --field-selector spec.type=LoadBalancer \
+                            --wait --timeout=5m || true
+                        
+                        # 3. Wait for ELB cleanup
+                        sleep 60
+                        
+                        # 4. Fallback: force delete residual Classic ELB
+                        for elb in $(aws elb describe-load-balancers \
+                            --query "LoadBalancerDescriptions[?VPCId=='$VPC_ID'].LoadBalancerName" \
+                            --output text 2>/dev/null); do
+                            echo "Deleting orphaned ELB: $elb"
+                            aws elb delete-load-balancer --load-balancer-name "$elb" || true
+                        done
+                        
+                        # 5. Fallback: force delete k8s-elb-* security groups
+                        for sg in $(aws ec2 describe-security-groups \
+                            --filters "Name=vpc-id,Values=$VPC_ID" \
+                            --query "SecurityGroups[?starts_with(GroupName, 'k8s-elb-')].GroupId" \
+                            --output text 2>/dev/null); do
+                            echo "Deleting orphaned SG: $sg"
+                            aws ec2 delete-security-group --group-id "$sg" || true
+                        done
+                        
+                        # 6. Fallback: force delete k8s-traffic-* / k8s-* security groups (LBC created)
+                        for sg in $(aws ec2 describe-security-groups \
+                            --filters "Name=vpc-id,Values=$VPC_ID" \
+                            --query "SecurityGroups[?starts_with(GroupName, 'k8s-')].GroupId" \
+                            --output text 2>/dev/null); do
+                            echo "Deleting LBC SG: $sg"
+                            aws ec2 delete-security-group --group-id "$sg" || true
+                        done
+                        
+                        # 7. Delete residual ENIs (in available state)
+                        for eni in $(aws ec2 describe-network-interfaces \
+                            --filters "Name=vpc-id,Values=$VPC_ID" "Name=status,Values=available" \
+                            --query 'NetworkInterfaces[].NetworkInterfaceId' \
+                            --output text 2>/dev/null); do
+                            echo "Deleting orphaned ENI: $eni"
+                            aws ec2 delete-network-interface --network-interface-id "$eni" || true
+                        done
+                    fi
+                '''
             }
-        }  
+        }
 
 
         stage('Destroy Infrastructure') {
