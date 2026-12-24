@@ -91,38 +91,7 @@ pipeline {
             }
         }
 
-        stage('Setup Argo CD') {
-            when {
-                expression { params.DEPLOY_ACTION == 'deploy' }
-            }
-            environment {
-                AWS_ACCESS_KEY_ID     = credentials('jenkins_aws_access_key_id')
-                AWS_SECRET_ACCESS_KEY = credentials('jenkins_aws_secret_access_key')
-                AWS_DEFAULT_REGION    = 'us-west-2'
-            }
-            steps {
-                sh '''
-                    # Install AWS CLI to /tmp (avoid workspace permission issues)
-                    curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "/tmp/awscliv2.zip"
-                    unzip -q /tmp/awscliv2.zip -d /tmp
-                    /tmp/aws/install --update -i /tmp/aws-cli -b /tmp
-                    export PATH="/tmp:$PATH"
-                    
-                    # Install kubectl to /tmp
-                    curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
-                    chmod +x kubectl
-                    mv kubectl /tmp/
-                    export PATH="/tmp:$PATH"
-                    
-                    aws eks update-kubeconfig --name staging-my-eks-cluster --region us-west-2
-                    
-                    kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
-                    kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
-                    kubectl wait --for=condition=available deployment/argocd-server -n argocd --timeout=300s
-                    kubectl apply -f https://raw.githubusercontent.com/MAHossain1/online-shop-microservice-cicd/main/application.yaml
-                '''
-            }
-        }
+        
         stage('Update GitOps Repo') {
             when {
                 expression { params.DEPLOY_ACTION == 'deploy' }
